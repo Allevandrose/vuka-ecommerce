@@ -2,16 +2,16 @@
 
 namespace App\Http\Controllers\Auth;
 
+use App\Enums\UserType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\User;
-use App\Enums\UserType;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
-use Illuminate\View\View;
 use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 
 class AuthenticatedSessionController extends Controller
 {
@@ -36,7 +36,7 @@ class AuthenticatedSessionController extends Controller
             /** @var User $user */
             $user = Auth::user();
 
-            if (!$user->canAccessSystem()) {
+            if (! $user->canAccessSystem()) {
                 Auth::logout();
                 $request->session()->invalidate();
                 $request->session()->regenerateToken();
@@ -59,13 +59,15 @@ class AuthenticatedSessionController extends Controller
                 $intended = $request->session()->get('url.intended');
 
                 if ($this->isIntendedUrlAllowed($intended, $user)) {
-                    return redirect()->intended($redirectTo);
+                    return redirect()->intended($redirectTo)
+                        ->with('success', "Welcome back, {$user->name}!");
                 }
 
                 $request->session()->forget('url.intended');
             }
 
-            return redirect($redirectTo);
+            return redirect($redirectTo)
+                ->with('success', "Welcome back, {$user->name}!");
         } catch (ValidationException $e) {
             Log::warning('Login validation failed', [
                 'email' => $request->email,

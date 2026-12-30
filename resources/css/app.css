@@ -1,3 +1,149 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ==========================================================
+   VukaShop · SweetAlert2 toast (customized to match app theme)
+   ========================================================== */
+
+/* Base toast — white card, soft shadow, rounded corners */
+.swal2-popup.swal2-toast.vk-toast {
+    background: #ffffff;
+    border: 1px solid #E4E0D5;
+    border-radius: 14px;
+    box-shadow: 0 10px 30px -8px rgba(20, 35, 28, 0.35),
+                0 2px 6px rgba(20, 35, 28, 0.06);
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    padding: 14px 16px;
+    color: #14231C;
+    align-items: flex-start;
+}
+
+/* Success — moss accent on the left border + moss icon */
+.swal2-popup.swal2-toast.vk-toast-success {
+    border-left: 4px solid #20503C;
+}
+
+.swal2-popup.swal2-toast.vk-toast-success .vk-toast-icon {
+    color: #20503C;
+    border-color: #20503C;
+    background: #F7F5EF;
+    width: 32px;
+    height: 32px;
+    border-width: 2px;
+    margin-right: 4px;
+}
+
+/* Error — coral/red accent */
+.swal2-popup.swal2-toast.vk-toast-error {
+    border-left: 4px solid #dc2626;
+}
+
+.swal2-popup.swal2-toast.vk-toast-error .vk-toast-icon {
+    color: #dc2626;
+    border-color: #dc2626;
+    background: #fef2f2;
+    width: 32px;
+    height: 32px;
+    border-width: 2px;
+    margin-right: 4px;
+}
+
+/* Title — Inter, semibold, ink color, tight line-height */
+.swal2-popup.swal2-toast .vk-toast-title {
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    color: #14231C;
+    line-height: 1.4;
+    margin: 0;
+    padding: 0;
+    text-align: left;
+}
+
+/* Close button — subtle, muted, turns darker on hover */
+.swal2-popup.swal2-toast .vk-toast-close {
+    color: #6C7268;
+    opacity: 0.7;
+    font-size: 18px;
+    line-height: 1;
+    font-weight: 400;
+    padding: 0;
+    margin: 0;
+    width: 24px;
+    height: 24px;
+    transition: color 0.15s, opacity 0.15s, background-color 0.15s;
+    border-radius: 6px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+
+.swal2-popup.swal2-toast .vk-toast-close:hover {
+    color: #14231C;
+    opacity: 1;
+    background: rgba(20, 35, 28, 0.06);
+}
+
+.swal2-popup.swal2-toast .vk-toast-close:focus-visible {
+    outline: 2px solid #20503C;
+    outline-offset: 2px;
+}
+
+/* Progress bar — gold accent matching the rest of the app */
+.swal2-popup.swal2-toast .vk-toast-progress {
+    background: #E7A93B;
+    height: 3px;
+}
+
+/* Progress bar container — subtle line underneath */
+.swal2-popup.swal2-toast .swal2-timer-progress-bar-container {
+    background: rgba(228, 224, 213, 0.6);
+    border-radius: 0 0 14px 14px;
+    height: 3px;
+    bottom: 0;
+}
+
+/* Enter / exit animations — match the site's ease-out aesthetic */
+.swal2-popup.swal2-toast.vk-toast.swal2-show {
+    animation: vk-toast-in 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swal2-popup.swal2-toast.vk-toast.swal2-hide {
+    animation: vk-toast-out 0.2s ease-in forwards;
+}
+
+@keyframes vk-toast-in {
+    from {
+        opacity: 0;
+        transform: translateY(-8px) scale(0.96);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes vk-toast-out {
+    to {
+        opacity: 0;
+        transform: translateY(-8px) scale(0.97);
+    }
+}
+
+/* Responsive — full-width on narrow screens */
+@media (max-width: 480px) {
+    .swal2-popup.swal2-toast.vk-toast {
+        width: calc(100vw - 24px) !important;
+        max-width: none;
+        margin: 12px;
+    }
+}
+
+/* Respect reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+    .swal2-popup.swal2-toast.vk-toast.swal2-show,
+    .swal2-popup.swal2-toast.vk-toast.swal2-hide {
+        animation: none;
+    }
+}

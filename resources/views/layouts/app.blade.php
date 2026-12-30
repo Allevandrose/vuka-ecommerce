@@ -41,6 +41,8 @@
             </main>
         </div>
 
+        <x-flash-swal />
+
         @stack('scripts')
     </body>
 </html>
