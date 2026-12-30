@@ -3,27 +3,31 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Mail\VendorProductApproved;
+use App\Mail\VendorProductRejected;
 use App\Models\Attribute;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class ProductController extends Controller
 {
-    // ============================================
-    // INDEX
-    // ============================================
-
     public function index(Request $request): View
     {
+        Gate::authorize('viewAny', Product::class);
+
         $query = Product::with(['category', 'brand', 'source']);
 
         if ($search = $request->input('q')) {
@@ -88,33 +92,24 @@ class ProductController extends Controller
         return view('admin.products.index', compact('products', 'categories', 'brands', 'stats'));
     }
 
-    // ============================================
-    // PENDING REVIEW QUEUE
-    // ============================================
-
-    /**
-     * Vendor product approval queue.
-     * Shows all products awaiting admin review, grouped by vendor.
-     */
     public function pending(Request $request): View
     {
+        Gate::authorize('viewAny', Product::class);
+
         $query = Product::query()
             ->where('status', 'pending_review')
             ->with(['category', 'brand', 'source']);
 
-        // Optional source filter
         if ($source = $request->input('source')) {
             if (in_array($source, ['admin', 'vendor'], true)) {
                 $query->where('source_type', $source);
             }
         }
 
-        // Optional vendor filter
         if ($vendorId = $request->input('vendor')) {
             $query->where('source_type', 'vendor')->where('source_id', $vendorId);
         }
 
-        // Optional search
         if ($search = $request->input('q')) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
@@ -124,7 +119,6 @@ class ProductController extends Controller
 
         $products = $query->orderByDesc('created_at')->paginate(20)->withQueryString();
 
-        // Group by vendor for easier batch review
         $groupedByVendor = $products->getCollection()
             ->groupBy(function ($product) {
                 return $product->source_type === 'vendor'
@@ -132,8 +126,7 @@ class ProductController extends Controller
                     : 'admin';
             });
 
-        // Vendors with pending products (for the filter dropdown)
-        $vendors = \App\Models\User::where('user_type', 'vendor')
+        $vendors = User::where('user_type', 'vendor')
             ->whereHas('products', fn($q) => $q->where('status', 'pending_review'))
             ->orderBy('name')
             ->get();
@@ -152,11 +145,10 @@ class ProductController extends Controller
         ));
     }
 
-    /**
-     * Bulk approve — admin selects multiple pending products at once.
-     */
     public function bulkApprove(Request $request): RedirectResponse
     {
+        Gate::authorize('bulkApprove', Product::class);
+
         $validated = $request->validate([
             'product_ids' => ['required', 'array', 'min:1'],
             'product_ids.*' => ['integer', 'exists:products,id'],
@@ -185,24 +177,20 @@ class ProductController extends Controller
             ->with('success', $message);
     }
 
-    // ============================================
-    // CREATE
-    // ============================================
-
     public function create(): View
     {
+        Gate::authorize('create', Product::class);
+
         $categories = $this->flatCategories();
         $brands = Brand::active()->ordered()->get();
 
         return view('admin.products.create', compact('categories', 'brands'));
     }
 
-    // ============================================
-    // STORE
-    // ============================================
-
     public function store(Request $request): RedirectResponse
     {
+        Gate::authorize('create', Product::class);
+
         $validated = $this->validateProduct($request);
 
         try {
@@ -252,12 +240,10 @@ class ProductController extends Controller
         }
     }
 
-    // ============================================
-    // SHOW
-    // ============================================
-
     public function show(Product $product): View
     {
+        Gate::authorize('view', $product);
+
         $product->load(['category', 'brand', 'source', 'reviews.user', 'complaints.user']);
 
         $attributeDefinitions = Attribute::active()
@@ -268,12 +254,10 @@ class ProductController extends Controller
         return view('admin.products.show', compact('product', 'attributeDefinitions'));
     }
 
-    // ============================================
-    // EDIT
-    // ============================================
-
     public function edit(Product $product): View
     {
+        Gate::authorize('update', $product);
+
         $categories = $this->flatCategories();
         $brands = Brand::active()->ordered()->get();
 
@@ -285,12 +269,10 @@ class ProductController extends Controller
         return view('admin.products.edit', compact('product', 'categories', 'brands', 'attributeDefinitions'));
     }
 
-    // ============================================
-    // UPDATE
-    // ============================================
-
     public function update(Request $request, Product $product): RedirectResponse
     {
+        Gate::authorize('update', $product);
+
         $validated = $this->validateProduct($request, $product);
 
         try {
@@ -341,12 +323,10 @@ class ProductController extends Controller
         }
     }
 
-    // ============================================
-    // DESTROY
-    // ============================================
-
     public function destroy(Product $product): RedirectResponse
     {
+        Gate::authorize('delete', $product);
+
         $name = $product->name;
 
         try {
@@ -368,23 +348,20 @@ class ProductController extends Controller
         }
     }
 
-    // ============================================
-    // WORKFLOW
-    // ============================================
-
     public function approve(Product $product): RedirectResponse
     {
+        Gate::authorize('approve', $product);
+
         if ($product->status !== 'pending_review') {
             return back()->with('error', 'Only products in pending review can be approved.');
         }
 
         $product->approve();
 
-        // Notify the vendor (only for vendor products)
         if ($product->isVendorProduct() && $product->source) {
             try {
-                \Illuminate\Support\Facades\Mail::to($product->source->email)
-                    ->send(new \App\Mail\VendorProductApproved($product));
+                Mail::to($product->source->email)
+                    ->send(new VendorProductApproved($product));
             } catch (\Throwable $e) {
                 Log::error('Failed to send approval email: ' . $e->getMessage(), [
                     'product_id' => $product->id,
@@ -398,6 +375,8 @@ class ProductController extends Controller
 
     public function reject(Request $request, Product $product): RedirectResponse
     {
+        Gate::authorize('reject', $product);
+
         if ($product->status !== 'pending_review') {
             return back()->with('error', 'Only products in pending review can be rejected.');
         }
@@ -409,11 +388,10 @@ class ProductController extends Controller
 
         $product->reject($reason);
 
-        // Notify the vendor (only for vendor products)
         if ($product->isVendorProduct() && $product->source) {
             try {
-                \Illuminate\Support\Facades\Mail::to($product->source->email)
-                    ->send(new \App\Mail\VendorProductRejected($product, $reason));
+                Mail::to($product->source->email)
+                    ->send(new VendorProductRejected($product, $reason));
             } catch (\Throwable $e) {
                 Log::error('Failed to send rejection email: ' . $e->getMessage(), [
                     'product_id' => $product->id,
@@ -427,6 +405,8 @@ class ProductController extends Controller
 
     public function disable(Request $request, Product $product): RedirectResponse
     {
+        Gate::authorize('disable', $product);
+
         $reason = $request->input('disabled_reason');
         if (!$reason || trim($reason) === '') {
             return back()->with('error', 'A disable reason is required.');
@@ -439,6 +419,8 @@ class ProductController extends Controller
 
     public function enable(Product $product): RedirectResponse
     {
+        Gate::authorize('enable', $product);
+
         if ($product->status !== 'disabled') {
             return back()->with('error', 'Only disabled products can be re-enabled.');
         }
@@ -450,6 +432,8 @@ class ProductController extends Controller
 
     public function toggleFeatured(Product $product): RedirectResponse
     {
+        Gate::authorize('toggleFeatured', $product);
+
         $product->update(['is_featured' => !$product->is_featured]);
 
         $state = $product->is_featured ? 'featured' : 'unfeatured';
@@ -459,14 +443,12 @@ class ProductController extends Controller
 
     public function archive(Product $product): RedirectResponse
     {
+        Gate::authorize('archive', $product);
+
         $product->archive();
 
         return back()->with('success', "Product \"{$product->name}\" archived.");
     }
-
-    // ============================================
-    // HELPERS — validation
-    // ============================================
 
     protected function validateProduct(Request $request, ?Product $existing = null): array
     {
@@ -478,7 +460,7 @@ class ProductController extends Controller
                 'max:100',
                 'regex:/^[A-Za-z0-9_-]+$/',
                 $existing
-                    ? \Illuminate\Validation\Rule::unique('products', 'sku')->ignore($existing->id)
+                    ? Rule::unique('products', 'sku')->ignore($existing->id)
                     : 'unique:products,sku',
             ],
             'category_id' => ['required', 'integer', 'exists:categories,id'],
@@ -569,10 +551,6 @@ class ProductController extends Controller
         return $validated;
     }
 
-    // ============================================
-    // HELPERS — attributes
-    // ============================================
-
     protected function buildAttributePayload(Request $request, int $categoryId): array
     {
         $input = $request->input('attributes', []);
@@ -610,10 +588,6 @@ class ProductController extends Controller
 
         return $payload;
     }
-
-    // ============================================
-    // HELPERS — image uploads (create)
-    // ============================================
 
     protected function handleImageUploads(Request $request): array
     {
@@ -660,13 +634,6 @@ class ProductController extends Controller
         ];
     }
 
-    // ============================================
-    // HELPERS — image merge (update)
-    // ============================================
-
-    /**
-     * Reconcile the product's existing images with the submitted form state.
-     */
     protected function mergeImageState(Request $request, Product $product): ?array
     {
         if (!$request->boolean('images_submitted')) {
@@ -753,10 +720,6 @@ class ProductController extends Controller
             }
         }
     }
-
-    // ============================================
-    // HELPERS — category tree
-    // ============================================
 
     protected function flatCategories(): array
     {

@@ -125,7 +125,7 @@
                     </div>
                     <div :class="sidebarOpen ? 'lg:block' : 'lg:hidden'" class="overflow-hidden block">
                         <p class="truncate text-sm font-medium text-white">{{ Auth::user()->name }}</p>
-                        <p class="truncate text-xs text-[#EAEF9D]">{{ ucfirst(Auth::user()->user_type) }}</p>
+                        <p class="truncate text-xs text-[#EAEF9D]">{{ ucfirst(Auth::user()->user_type->value) }}</p>
                     </div>
                 </div>
             </div>
@@ -211,7 +211,7 @@
                                                 @else bg-violet-50 text-violet-700 border-violet-200
                                                 @endif">
                                                 <i class="fas @if($member->isAdmin()) fa-shield-alt @elseif($member->isDelivery()) fa-truck @else fa-user @endif text-[9px]"></i>
-                                                {{ ucfirst($member->user_type) }}
+                                                {{ ucfirst($member->user_type->value) }}
                                             </span>
                                         </td>
 

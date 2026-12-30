@@ -36,9 +36,9 @@
                             <select id="user_type" name="user_type" 
                                     class="w-full rounded-lg border-gray-300 focus:border-[#1E3C2C] focus:ring-[#1E3C2C]" 
                                     required>
-                                <option value="admin" {{ old('user_type', $user->user_type) == 'admin' ? 'selected' : '' }}>Administrator</option>
-                                <option value="delivery" {{ old('user_type', $user->user_type) == 'delivery' ? 'selected' : '' }}>Delivery Staff</option>
-                                <option value="pickup" {{ old('user_type', $user->user_type) == 'pickup' ? 'selected' : '' }}>Pickup Staff</option>
+                                <option value="admin" {{ old('user_type', $user->user_type->value) == 'admin' ? 'selected' : '' }}>Administrator</option>
+                                <option value="delivery" {{ old('user_type', $user->user_type->value) == 'delivery' ? 'selected' : '' }}>Delivery Staff</option>
+                                <option value="pickup" {{ old('user_type', $user->user_type->value) == 'pickup' ? 'selected' : '' }}>Pickup Staff</option>
                             </select>
                             @error('user_type')
                                 <p class="text-red-500 text-sm mt-1">{{ $message }}</p>

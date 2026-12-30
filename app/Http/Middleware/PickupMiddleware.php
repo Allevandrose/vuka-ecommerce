@@ -13,7 +13,14 @@ class PickupMiddleware
     /**
      * Handle an incoming request.
      *
-     * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
+     * Mirrors AdminMiddleware, gated on pickup staff. Pickup is staff,
+     * so the weekend rule (via isWeekendDisabledAt with explicit timezone)
+     * applies.
+     *
+     * Order of checks (same reorder as Batch 5):
+     *   1. Authentication
+     *   2. Account state (active + approved + weekend)
+     *   3. Role (non-pickup → 403 "Pickup staff area only")
      */
     public function handle(Request $request, Closure $next): Response
     {
@@ -24,41 +31,34 @@ class PickupMiddleware
             return redirect()->route('login')->with('error', 'Please login to continue.');
         }
 
-        // Check if user is pickup staff
-        if (!$user->isPickup()) {
-            abort(403, 'Access denied. Pickup staff area only.');
-        }
+        if (!$user->canAccessSystem() || $user->isWeekendDisabledAt(now(config('app.timezone')))) {
+            $denial = $user->getAccessErrorMessage();
 
-        // Check if user can access system
-        if (!$user->canAccessSystem()) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            return redirect()->route('login')
-                ->with('error', $this->getAccessErrorMessage($user));
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $denial,
+                    'success' => false,
+                ], 403);
+            }
+
+            return redirect()->route('login')->with('error', $denial);
+        }
+
+        if (!$user->isPickup()) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Access denied. Pickup staff area only.',
+                    'success' => false,
+                ], 403);
+            }
+
+            abort(403, 'Access denied. Pickup staff area only.');
         }
 
         return $next($request);
-    }
-
-    /**
-     * Get the appropriate error message based on user status
-     */
-    private function getAccessErrorMessage(User $user): string
-    {
-        if (!$user->is_active) {
-            return 'Your account is deactivated. Please contact the administrator.';
-        }
-
-        if ($user->isStaff() && !$user->approved_at) {
-            return 'Your account is pending approval. Please wait for admin confirmation.';
-        }
-
-        if ($user->isWeekendDisabled()) {
-            return 'Staff access is restricted on weekends. Please contact the administrator for override.';
-        }
-
-        return 'Access denied. Please contact the administrator.';
     }
 }

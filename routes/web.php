@@ -60,9 +60,13 @@ Route::middleware(['auth'])->prefix('wishlist')->name('wishlist.')->group(functi
 // ============================================
 Route::prefix('auth/google')->name('auth.google.')->group(function () {
     Route::get('/', [GoogleAuthController::class, 'redirectToGoogle'])->name('redirect');
-    Route::get('/callback', [GoogleAuthController::class, 'handleGoogleCallback'])->name('callback');
+    Route::get('/callback', [GoogleAuthController::class, 'handleGoogleCallback'])
+        ->middleware('throttle:10,1')
+        ->name('callback');
     Route::get('/redirect/{redirectTo?}', [GoogleAuthController::class, 'redirectToGoogleWithRedirect'])->name('redirect.custom');
-    Route::get('/callback/custom', [GoogleAuthController::class, 'handleGoogleCallbackWithRedirect'])->name('callback.custom');
+    Route::get('/callback/custom', [GoogleAuthController::class, 'handleGoogleCallbackWithRedirect'])
+        ->middleware('throttle:10,1')
+        ->name('callback.custom');
 });
 
 // ============================================

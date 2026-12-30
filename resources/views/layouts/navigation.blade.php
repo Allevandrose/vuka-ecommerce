@@ -145,7 +145,7 @@
                             <p class="text-sm font-semibold text-[#14231C] truncate">{{ Auth::user()->name }}</p>
                             <p class="text-xs text-[#6C7268] truncate">{{ Auth::user()->email }}</p>
                             <p class="text-[11px] text-[#6C7268] mt-1">
-                                Role: <span class="font-semibold text-[#20503C]">{{ ucfirst(Auth::user()->user_type) }}</span>
+                                Role: <span class="font-semibold text-[#20503C]">{{ ucfirst(Auth::user()->user_type->value) }}</span>
                             </p>
                         </div>
 
@@ -327,7 +327,7 @@
                 <p class="text-sm font-semibold text-[#14231C] truncate">{{ Auth::user()->name }}</p>
                 <p class="text-xs text-[#6C7268] truncate">{{ Auth::user()->email }}</p>
                 <p class="text-[11px] text-[#6C7268] mt-1">
-                    Role: <span class="font-semibold text-[#20503C]">{{ ucfirst(Auth::user()->user_type) }}</span>
+                    Role: <span class="font-semibold text-[#20503C]">{{ ucfirst(Auth::user()->user_type->value) }}</span>
                 </p>
             </div>
 

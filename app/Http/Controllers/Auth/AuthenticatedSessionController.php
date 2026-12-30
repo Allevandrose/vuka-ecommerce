@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\User;
+use App\Enums\UserType;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -35,58 +36,51 @@ class AuthenticatedSessionController extends Controller
             /** @var User $user */
             $user = Auth::user();
 
-            // Double-check user can access system (security check)
             if (!$user->canAccessSystem()) {
                 Auth::logout();
                 $request->session()->invalidate();
                 $request->session()->regenerateToken();
 
-                $errorMessage = $this->getAccessErrorMessage($user);
-                return redirect()->route('login')->with('error', $errorMessage);
+                return redirect()->route('login')->with('error', $user->getAccessErrorMessage());
             }
 
-            // Update last login timestamp
             $user->update(['last_activity_at' => now()]);
 
-            // Get the redirect route
             $redirectTo = $user->getRedirectRoute();
 
-            // Log successful login
             Log::info('User logged in successfully', [
                 'user_id' => $user->id,
                 'email' => $user->email,
-                'user_type' => $user->user_type,
-                'redirect_to' => $redirectTo
+                'user_type' => $user->user_type->value,
+                'redirect_to' => $redirectTo,
             ]);
 
-            // If there's an intended URL, check if it's allowed for this user
             if ($request->session()->has('url.intended')) {
                 $intended = $request->session()->get('url.intended');
+
                 if ($this->isIntendedUrlAllowed($intended, $user)) {
                     return redirect()->intended($redirectTo);
                 }
-                // Clear the intended URL if not allowed
+
                 $request->session()->forget('url.intended');
             }
 
             return redirect($redirectTo);
         } catch (ValidationException $e) {
-            // Handle validation exceptions properly - show the actual error message
             Log::warning('Login validation failed', [
                 'email' => $request->email,
                 'errors' => $e->errors(),
-                'ip' => $request->ip()
+                'ip' => $request->ip(),
             ]);
 
             return redirect()->back()
                 ->withInput($request->only('email'))
                 ->withErrors($e->errors());
         } catch (\Exception $e) {
-            // Handle all other exceptions
             Log::error('Login error: ' . $e->getMessage(), [
                 'email' => $request->email,
                 'ip' => $request->ip(),
-                'trace' => $e->getTraceAsString()
+                'trace' => $e->getTraceAsString(),
             ]);
 
             return redirect()->back()
@@ -96,43 +90,29 @@ class AuthenticatedSessionController extends Controller
     }
 
     /**
-     * Get the appropriate error message based on user status
-     */
-    private function getAccessErrorMessage(User $user): string
-    {
-        if (!$user->is_active) {
-            return 'Your account is deactivated. Please contact the administrator.';
-        }
-
-        if ($user->isStaff() && !$user->approved_at) {
-            return 'Your account is pending approval. Please wait for admin confirmation.';
-        }
-
-        if ($user->isWeekendDisabled()) {
-            return 'Staff access is restricted on weekends. Please contact the administrator for override.';
-        }
-
-        return 'Access denied. Please contact the administrator.';
-    }
-
-    /**
-     * Check if the intended URL is allowed for this user
+     * Check if the intended URL is allowed for this user.
+     *
+     * Prefix allowlist per role. Uses a path-prefix check with a "/"
+     * boundary — /adminfoo does NOT match /admin, only /admin itself
+     * and /admin/... match.
+     *
+     * Replaces the previous fnmatch() approach, which matched full URLs
+     * and was fragile to route renames.
      */
     private function isIntendedUrlAllowed(string $intended, User $user): bool
     {
-        // Define allowed URL patterns for each user type
-        $allowedPatterns = [
-            'admin' => ['/admin/*', '/dashboard', '/profile', '/admin/staff*'],
-            'customer' => ['/customer/*', '/dashboard', '/profile'],
-            'delivery' => ['/delivery/*', '/dashboard', '/profile'],
-            'pickup' => ['/pickup/*', '/dashboard', '/profile'],
-        ];
+        $path = parse_url($intended, PHP_URL_PATH) ?? '/';
 
-        $userType = $user->user_type;
-        $allowedForUser = $allowedPatterns[$userType] ?? ['/dashboard', '/profile'];
+        $allowedPrefixes = match ($user->user_type) {
+            UserType::Admin => ['/admin', '/profile', '/dashboard'],
+            UserType::Vendor => ['/vendor', '/profile', '/dashboard'],
+            UserType::Delivery => ['/delivery', '/profile', '/dashboard'],
+            UserType::Pickup => ['/pickup', '/profile', '/dashboard'],
+            UserType::Customer => ['/customer', '/profile', '/dashboard', '/cart', '/wishlist'],
+        };
 
-        foreach ($allowedForUser as $pattern) {
-            if (fnmatch($pattern, $intended)) {
+        foreach ($allowedPrefixes as $prefix) {
+            if ($path === $prefix || str_starts_with($path, $prefix . '/')) {
                 return true;
             }
         }

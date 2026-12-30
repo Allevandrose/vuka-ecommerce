@@ -7,24 +7,25 @@ use App\Models\Attribute;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class ProductController extends Controller
 {
-    // ============================================
-    // INDEX
-    // ============================================
-
     public function index(Request $request): View
     {
-        /** @var \App\Models\User $vendor */
+        Gate::authorize('viewAny', Product::class);
+
+        /** @var User $vendor */
         $vendor = Auth::user();
 
         $query = Product::query()
@@ -42,7 +43,7 @@ class ProductController extends Controller
         if ($search = $request->input('q')) {
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('sku', 'like', "%{$search}%");
+                    ->orWhere('sku', 'like', "%{$search}%");
             });
         }
 
@@ -74,17 +75,20 @@ class ProductController extends Controller
         $canAdd = $vendor->canCreateProduct();
 
         return view('vendor.products.index', compact(
-            'products', 'stats', 'cap', 'used', 'canAdd', 'sort'
+            'products',
+            'stats',
+            'cap',
+            'used',
+            'canAdd',
+            'sort'
         ));
     }
 
-    // ============================================
-    // CREATE
-    // ============================================
-
     public function create(): View
     {
-        /** @var \App\Models\User $vendor */
+        Gate::authorize('create', Product::class);
+
+        /** @var User $vendor */
         $vendor = Auth::user();
 
         if (!$vendor->canCreateProduct()) {
@@ -100,13 +104,11 @@ class ProductController extends Controller
         return view('vendor.products.create', compact('categories', 'brands', 'cap', 'used'));
     }
 
-    // ============================================
-    // STORE
-    // ============================================
-
     public function store(Request $request): RedirectResponse
     {
-        /** @var \App\Models\User $vendor */
+        Gate::authorize('create', Product::class);
+
+        /** @var User $vendor */
         $vendor = Auth::user();
 
         if (!$vendor->canCreateProduct()) {
@@ -163,12 +165,9 @@ class ProductController extends Controller
         }
     }
 
-    // ============================================
-    // EDIT
-    // ============================================
-
     public function edit(Product $product): View
     {
+        Gate::authorize('update', $product);
         $this->authorizeOwnership($product);
 
         $categories = $this->flatCategories();
@@ -177,12 +176,9 @@ class ProductController extends Controller
         return view('vendor.products.edit', compact('product', 'categories', 'brands'));
     }
 
-    // ============================================
-    // UPDATE
-    // ============================================
-
     public function update(Request $request, Product $product): RedirectResponse
     {
+        Gate::authorize('update', $product);
         $this->authorizeOwnership($product);
 
         $validated = $this->validateProduct($request, $product);
@@ -190,16 +186,12 @@ class ProductController extends Controller
         try {
             DB::beginTransaction();
 
-            // If the product was rejected and the vendor edits it, resubmit for review.
-            // If it was active/disabled/archived, editing sends it back to pending_review too —
-            // any edit needs admin re-approval. This is the safe default.
             if (in_array($product->status, ['rejected', 'active'], true)) {
                 $validated['status'] = 'pending_review';
                 $validated['rejection_reason'] = null;
                 $validated['published_at'] = null;
             }
 
-            // Vendors never self-publish, verify, or feature.
             unset(
                 $validated['is_featured'],
                 $validated['is_verified'],
@@ -209,7 +201,6 @@ class ProductController extends Controller
             if ($validated['status'] === 'draft') {
                 unset($validated['published_at']);
             }
-            // (draft is the only status a vendor can keep; anything else becomes pending_review)
 
             $validated['is_featured'] = false;
             $validated['is_verified'] = false;
@@ -238,8 +229,10 @@ class ProductController extends Controller
 
             return redirect()
                 ->route('vendor.products.index')
-                ->with('success', "Product \"{$product->name}\" updated. " .
-                    ($validated['status'] === 'pending_review' ? 'It will be reviewed again before going live.' : '')
+                ->with(
+                    'success',
+                    "Product \"{$product->name}\" updated. " .
+                        ($validated['status'] === 'pending_review' ? 'It will be reviewed again before going live.' : '')
                 );
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -256,18 +249,14 @@ class ProductController extends Controller
         }
     }
 
-    // ============================================
-    // DESTROY
-    // ============================================
-
     public function destroy(Product $product): RedirectResponse
     {
+        Gate::authorize('delete', $product);
         $this->authorizeOwnership($product);
 
         $name = $product->name;
 
         try {
-            // Remove image files from disk
             $this->deleteOrphanedImages($product->images, []);
 
             $product->delete();
@@ -286,17 +275,9 @@ class ProductController extends Controller
         }
     }
 
-    // ============================================
-    // HELPERS — ownership guard
-    // ============================================
-
-    /**
-     * 403 if the current vendor doesn't own this product.
-     * Also 403 if it's not a vendor product at all (admin products are off-limits).
-     */
     protected function authorizeOwnership(Product $product): void
     {
-        /** @var \App\Models\User $vendor */
+        /** @var User $vendor */
         $vendor = Auth::user();
 
         if (!$product->isVendorProduct()) {
@@ -308,10 +289,6 @@ class ProductController extends Controller
         }
     }
 
-    // ============================================
-    // HELPERS — validation
-    // ============================================
-
     protected function validateProduct(Request $request, ?Product $existing = null): array
     {
         $rules = [
@@ -322,7 +299,7 @@ class ProductController extends Controller
                 'max:100',
                 'regex:/^[A-Za-z0-9_-]+$/',
                 $existing
-                    ? \Illuminate\Validation\Rule::unique('products', 'sku')->ignore($existing->id)
+                    ? Rule::unique('products', 'sku')->ignore($existing->id)
                     : 'unique:products,sku',
             ],
             'category_id' => ['required', 'integer', 'exists:categories,id'],
@@ -372,10 +349,19 @@ class ProductController extends Controller
 
         foreach (
             [
-                'brand_id', 'short_description', 'description',
-                'cost_price', 'compare_at_price', 'weight',
-                'length', 'width', 'height', 'lead_time_days',
-                'meta_title', 'meta_description', 'meta_keywords',
+                'brand_id',
+                'short_description',
+                'description',
+                'cost_price',
+                'compare_at_price',
+                'weight',
+                'length',
+                'width',
+                'height',
+                'lead_time_days',
+                'meta_title',
+                'meta_description',
+                'meta_keywords',
             ] as $field
         ) {
             if (isset($validated[$field]) && $validated[$field] === '') {
@@ -386,15 +372,10 @@ class ProductController extends Controller
         $validated['stock_quantity'] = (int) ($validated['stock_quantity'] ?? 0);
         $validated['currency'] = $validated['currency'] ?? 'KES';
 
-        // Force pending_review unless explicitly draft
         $validated['status'] = ($validated['status'] ?? null) === 'draft' ? 'draft' : 'pending_review';
 
         return $validated;
     }
-
-    // ============================================
-    // HELPERS — attributes
-    // ============================================
 
     protected function buildAttributePayload(Request $request, int $categoryId): array
     {
@@ -433,10 +414,6 @@ class ProductController extends Controller
 
         return $payload;
     }
-
-    // ============================================
-    // HELPERS — image uploads (create)
-    // ============================================
 
     protected function handleImageUploads(Request $request): array
     {
@@ -483,18 +460,6 @@ class ProductController extends Controller
         ];
     }
 
-    // ============================================
-    // HELPERS — image merge (update)
-    // ============================================
-
-    /**
-     * Same contract as Admin\ProductController::mergeImageState().
-     * - `images_submitted=1` required, else images are left alone.
-     * - `kept_image_indices[]` — indexes of OLD images to keep.
-     * - `image_files[]` — new uploads.
-     * - `primary_image_index` — index in the MERGED list.
-     * - Dedupes by path; deletes orphaned files from disk.
-     */
     protected function mergeImageState(Request $request, Product $product): ?array
     {
         if (!$request->boolean('images_submitted')) {
@@ -504,8 +469,8 @@ class ProductController extends Controller
         $oldImages = $product->images ?? [];
 
         $keptIndices = collect($request->input('kept_image_indices', []))
-            ->map(fn ($i) => (int) $i)
-            ->filter(fn ($i) => isset($oldImages[$i]))
+            ->map(fn($i) => (int) $i)
+            ->filter(fn($i) => isset($oldImages[$i]))
             ->unique()
             ->values()
             ->all();
@@ -581,10 +546,6 @@ class ProductController extends Controller
             }
         }
     }
-
-    // ============================================
-    // HELPERS — category tree
-    // ============================================
 
     protected function flatCategories(): array
     {

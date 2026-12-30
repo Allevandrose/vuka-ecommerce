@@ -26,7 +26,7 @@
             <div style="background: #f0f4f8; padding: 15px; border-radius: 8px; margin: 20px 0;">
                 <p style="margin: 0; color: #1E3C2C;">
                     <strong>Email:</strong> {{ $user->email }}<br>
-                    <strong>Role:</strong> {{ ucfirst($user->user_type) }}<br>
+                    <strong>Role:</strong> {{ ucfirst($user->user_type->value) }}<br>
                     <strong>Status:</strong> <span style="color: #f59e0b;">Pending Approval</span>
                 </p>
             </div>

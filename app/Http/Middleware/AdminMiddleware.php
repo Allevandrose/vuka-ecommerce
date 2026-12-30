@@ -13,7 +13,20 @@ class AdminMiddleware
     /**
      * Handle an incoming request.
      *
-     * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
+     * Order of checks (changed in Batch 5):
+     *   1. Authentication (unauthenticated → login)
+     *   2. Account state (deactivated / pending / weekend → logout + login
+     *      with the real reason)
+     *   3. Role (non-admin → 403 "Admin area only")
+     *
+     * Why the reorder: the previous code checked "is admin?" first, so a
+     * deactivated admin got 403 "Access denied. Admin area only." — a
+     * misleading message, since they ARE an admin. The real reason
+     * (account deactivated) is now surfaced before the role check fires.
+     *
+     * The canonical denial wording comes from User::getAccessErrorMessage()
+     * → AccessChecker::denialReason(). The duplicate private copy that
+     * existed here before Batch 5 has been removed.
      */
     public function handle(Request $request, Closure $next): Response
     {
@@ -24,41 +37,34 @@ class AdminMiddleware
             return redirect()->route('login')->with('error', 'Please login to continue.');
         }
 
-        // Check if user is an admin
-        if (!$user->isAdmin()) {
-            abort(403, 'Access denied. Admin area only.');
-        }
+        if (!$user->canAccessSystem() || $user->isWeekendDisabledAt(now(config('app.timezone')))) {
+            $denial = $user->getAccessErrorMessage();
 
-        // Check if admin can access system
-        if (!$user->canAccessSystem()) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            return redirect()->route('login')
-                ->with('error', $this->getAccessErrorMessage($user));
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $denial,
+                    'success' => false,
+                ], 403);
+            }
+
+            return redirect()->route('login')->with('error', $denial);
+        }
+
+        if (!$user->isAdmin()) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Access denied. Admin area only.',
+                    'success' => false,
+                ], 403);
+            }
+
+            abort(403, 'Access denied. Admin area only.');
         }
 
         return $next($request);
-    }
-
-    /**
-     * Get the appropriate error message based on user status
-     */
-    private function getAccessErrorMessage(User $user): string
-    {
-        if (!$user->is_active) {
-            return 'Your account is deactivated. Please contact the administrator.';
-        }
-
-        if ($user->isStaff() && !$user->approved_at) {
-            return 'Your account is pending approval. Please wait for admin confirmation.';
-        }
-
-        if ($user->isWeekendDisabled()) {
-            return 'Staff access is restricted on weekends. Please contact the administrator for override.';
-        }
-
-        return 'Access denied. Please contact the administrator.';
     }
 }

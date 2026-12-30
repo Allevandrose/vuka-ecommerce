@@ -2,14 +2,33 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
-use App\Models\User;
 
 class CheckStaffStatus
 {
+    /**
+     * Handle an incoming request.
+     *
+     * The general staff-access gate. Any authenticated user passes through
+     * the "customer" branch without approval/weekend checks (customers only
+     * need is_active, which the login flow already enforced).
+     *
+     * Everything else must clear:
+     *   1. Account state (active + approved) — via AccessChecker through
+     *      User::canAccessSystem().
+     *   2. The staff-only weekend rule — via isWeekendDisabledAt() with an
+     *      explicit timezone.
+     *
+     * This middleware no longer owns a copy of the denial-message logic.
+     * The canonical messages live in AccessChecker (via
+     * User::getAccessErrorMessage()). Seven duplicated copies existed
+     * before this batch — the vendor-pending wording in two of them had
+     * already drifted.
+     */
     public function handle(Request $request, Closure $next): Response
     {
         /** @var User|null $user */
@@ -19,44 +38,50 @@ class CheckStaffStatus
             return redirect()->route('login')->with('error', 'Please login to continue.');
         }
 
-        // Customers always have access
         if ($user->isCustomer()) {
             return $next($request);
         }
 
-        // Check if user can access the system
-        if (!$user->canAccessSystem()) {
+        $denial = $this->denialReason($user);
+
+        if ($denial !== null) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            $errorMessage = $this->getAccessErrorMessage($user);
-            return redirect()->route('login')->with('error', $errorMessage);
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $denial,
+                    'success' => false,
+                ], 403);
+            }
+
+            return redirect()->route('login')->with('error', $denial);
         }
 
-        // Update last activity
         $user->update(['last_activity_at' => now()]);
 
         return $next($request);
     }
 
     /**
-     * Get the appropriate error message based on user status
+     * Returns the denial reason, or null if the user should be let through.
+     *
+     * Combines the account-state check (via canAccessSystem, cached) with
+     * the weekend rule (via isWeekendDisabledAt with explicit timezone).
+     * Uses $user->getAccessErrorMessage() so the wording stays consistent
+     * with the login flow and every other gate.
      */
-    private function getAccessErrorMessage(User $user): string
+    private function denialReason(User $user): ?string
     {
-        if (!$user->is_active) {
-            return 'Your account is deactivated. Please contact the administrator.';
+        if (!$user->canAccessSystem()) {
+            return $user->getAccessErrorMessage();
         }
 
-        if ($user->isStaff() && !$user->approved_at) {
-            return 'Your account is pending approval. Please wait for admin confirmation.';
-        }
-
-        if ($user->isWeekendDisabled()) {
+        if ($user->isWeekendDisabledAt(now(config('app.timezone')))) {
             return 'Staff access is restricted on weekends. Please contact the administrator for override.';
         }
 
-        return 'Access denied. Please contact the administrator.';
+        return null;
     }
 }

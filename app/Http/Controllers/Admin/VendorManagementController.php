@@ -10,6 +10,7 @@ use App\Models\VendorApplication;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\View\View;
@@ -20,11 +21,10 @@ class VendorManagementController extends Controller
     // APPLICATIONS (pending review)
     // ============================================
 
-    /**
-     * List all vendor applications + existing vendors.
-     */
     public function index(): View
     {
+        Gate::authorize('manageVendors', User::class);
+
         $applications = VendorApplication::orderBy('status')
             ->orderBy('created_at', 'desc')
             ->get();
@@ -37,25 +37,22 @@ class VendorManagementController extends Controller
         return view('admin.vendors.index', compact('applications', 'vendors'));
     }
 
-    /**
-     * Show a single application for review.
-     */
     public function show(VendorApplication $application): View
     {
+        Gate::authorize('view', $application);
+
         return view('admin.vendors.show', compact('application'));
     }
 
-    /**
-     * Approve an application: mark reviewed, send invite email.
-     */
     public function approve(Request $request, VendorApplication $application): RedirectResponse
     {
+        Gate::authorize('approve', $application);
+
         if (!$application->isPending()) {
             return redirect()->route('admin.vendors.index')
                 ->with('error', 'This application has already been ' . $application->status . '.');
         }
 
-        // Prevent duplicate vendor users if application email already exists
         if (User::where('email', $application->email)->exists()) {
             return redirect()->route('admin.vendors.index')
                 ->with('error', 'A user with this email already exists. Cannot approve.');
@@ -68,8 +65,7 @@ class VendorManagementController extends Controller
             'admin_notes' => $request->input('admin_notes'),
         ]);
 
-        // Issue a vendor registration invite
-        $token = env('VENDOR_REGISTRATION_TOKEN', 'vuka-vendor-2026');
+        $token = config('services.vendor_registration_token', env('VENDOR_REGISTRATION_TOKEN', 'vuka-vendor-2026'));
 
         try {
             Mail::to($application->email)->send(
@@ -88,11 +84,10 @@ class VendorManagementController extends Controller
         }
     }
 
-    /**
-     * Reject an application.
-     */
     public function reject(Request $request, VendorApplication $application): RedirectResponse
     {
+        Gate::authorize('reject', $application);
+
         if (!$application->isPending()) {
             return redirect()->route('admin.vendors.index')
                 ->with('error', 'This application has already been ' . $application->status . '.');
@@ -113,11 +108,10 @@ class VendorManagementController extends Controller
     // VENDOR USERS (already registered)
     // ============================================
 
-    /**
-     * Activate a vendor account (lets them log in) and notify them by email.
-     */
     public function activate(User $user): RedirectResponse
     {
+        Gate::authorize('approveVendor', $user);
+
         if (!$user->isVendor()) {
             return redirect()->route('admin.vendors.index')
                 ->with('error', 'Only vendor accounts can be activated here.');
@@ -130,7 +124,6 @@ class VendorManagementController extends Controller
 
         $user->activate();
 
-        // Notify the vendor — failure is logged but does not block activation
         try {
             Mail::to($user->email)->send(new VendorAccountActivated($user));
         } catch (\Throwable $e) {
@@ -147,11 +140,10 @@ class VendorManagementController extends Controller
             ->with('success', "{$user->name} has been activated and notified by email.");
     }
 
-    /**
-     * Deactivate a vendor account.
-     */
     public function deactivate(User $user): RedirectResponse
     {
+        Gate::authorize('setActive', $user);
+
         if (!$user->isVendor()) {
             return redirect()->route('admin.vendors.index')
                 ->with('error', 'Only vendor accounts can be deactivated here.');
@@ -163,11 +155,10 @@ class VendorManagementController extends Controller
             ->with('success', "{$user->name} has been deactivated.");
     }
 
-    /**
-     * Delete a vendor user.
-     */
     public function destroy(User $user): RedirectResponse
     {
+        Gate::authorize('delete', $user);
+
         if (!$user->isVendor()) {
             return redirect()->route('admin.vendors.index')
                 ->with('error', 'Only vendor accounts can be deleted here.');

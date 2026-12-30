@@ -63,10 +63,10 @@
                             'delivery' => 'bg-orange-100 text-orange-800',
                             'pickup' => 'bg-purple-100 text-purple-800',
                         ];
-                        $colorClass = $userTypeColors[$user->user_type] ?? 'bg-gray-100 text-gray-800';
+                        $colorClass = $userTypeColors[$user->user_type->value] ?? 'bg-gray-100 text-gray-800';
                     @endphp
                     <span class="px-2 py-1 text-xs font-medium rounded-full {{ $colorClass }}">
-                        {{ ucfirst($user->user_type) }}
+                        {{ ucfirst($user->user_type->value) }}
                     </span>
                 </span>
             </div>

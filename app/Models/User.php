@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
-use Carbon\Carbon;
+use App\Enums\UserType;
+use App\Services\AccessChecker;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -19,6 +21,7 @@ class User extends Authenticatable
         'password',
         'user_type',
         'google_id',
+        'auth_provider',
         'is_active',
         'approved_at',
         'last_activity_at',
@@ -43,6 +46,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'user_type' => UserType::class,
             'is_active' => 'boolean',
             'approved_at' => 'datetime',
             'last_activity_at' => 'datetime',
@@ -59,27 +63,27 @@ class User extends Authenticatable
 
     public function isAdmin(): bool
     {
-        return $this->user_type === 'admin';
+        return $this->user_type === UserType::Admin;
     }
 
     public function isCustomer(): bool
     {
-        return $this->user_type === 'customer';
+        return $this->user_type === UserType::Customer;
     }
 
     public function isDelivery(): bool
     {
-        return $this->user_type === 'delivery';
+        return $this->user_type === UserType::Delivery;
     }
 
     public function isPickup(): bool
     {
-        return $this->user_type === 'pickup';
+        return $this->user_type === UserType::Pickup;
     }
 
     public function isVendor(): bool
     {
-        return $this->user_type === 'vendor';
+        return $this->user_type === UserType::Vendor;
     }
 
     /**
@@ -88,100 +92,66 @@ class User extends Authenticatable
      */
     public function isStaff(): bool
     {
-        return in_array($this->user_type, ['admin', 'delivery', 'pickup']);
+        return $this->user_type->isStaff();
     }
 
     // ============================================
     // ACCESS CONTROL
     // ============================================
 
-    public function isAccountActive(): bool
-    {
-        if ($this->isStaff() || $this->isVendor()) {
-            return $this->is_active && $this->approved_at !== null;
-        }
-        return $this->is_active;
-    }
-
     /**
-     * Check if user can access the system.
-     * Uses caching for performance.
+     * Account-state check only (active + approved). Does NOT include the
+     * weekend rule — that's applied per-request by the middleware using
+     * isWeekendDisabledAt(now()).
+     *
+     * Cached for 60s. Cache is invalidated automatically by UserObserver
+     * on access-field changes, and explicitly by the state-transition
+     * methods below.
      */
     public function canAccessSystem(): bool
     {
         $cacheKey = "user_access_{$this->id}";
 
         return Cache::remember($cacheKey, 60, function () {
-            // Customers: only need is_active
-            if ($this->isCustomer()) {
-                return $this->is_active;
-            }
-
-            // Vendors: need is_active + approved_at (no weekend rule)
-            if ($this->isVendor()) {
-                return $this->is_active && $this->approved_at !== null;
-            }
-
-            // Staff: is_active + approved_at + weekend rule
-            if (!$this->is_active) {
-                return false;
-            }
-
-            if ($this->approved_at === null) {
-                return false;
-            }
-
-            if ($this->isWeekendDisabled()) {
-                return false;
-            }
-
-            return true;
+            return app(AccessChecker::class)->canAccess($this);
         });
     }
 
-    /**
-     * Clear access cache when user status changes.
-     */
     public function clearAccessCache(): void
     {
         Cache::forget("user_access_{$this->id}");
     }
 
+    /**
+     * Kept for backward compat. New code should call isWeekendDisabledAt($at)
+     * with an explicit time.
+     */
     public function isWeekendDisabled(): bool
     {
-        // Only staff are subject to weekend restrictions
-        if (!$this->isStaff()) {
-            return false;
-        }
+        return $this->isWeekendDisabledAt(now());
+    }
 
-        if ($this->is_weekend_override) {
-            return false;
-        }
-
-        $today = Carbon::now();
-        $dayOfWeek = $today->dayOfWeek;
-
-        return in_array($dayOfWeek, [0, 6]);
+    /**
+     * Explicit-time version. Caller controls the timezone by choosing what
+     * to pass (now(), now(config('app.timezone')), a Carbon::setTestNow()
+     * value in tests, etc.).
+     */
+    public function isWeekendDisabledAt(CarbonInterface $at): bool
+    {
+        return app(AccessChecker::class)->isWeekendDisabled($this, $at);
     }
 
     // ============================================
     // REDIRECT ROUTES
     // ============================================
 
+    /**
+     * Full URL version. Kept because existing callers
+     * (AuthenticatedSessionController, GoogleAuthController) expect a URL.
+     */
     public function getRedirectRoute(): string
     {
-        if (!$this->canAccessSystem()) {
-            return route('account.inactive');
-        }
-
-        return match ($this->user_type) {
-            'admin' => route('admin.dashboard'),
-            'customer' => route('customer.dashboard'),
-            'delivery' => route('delivery.dashboard'),
-            'pickup' => route('pickup.dashboard'),
-            'vendor' => route('vendor.dashboard'),
-            default => route('dashboard'),
-        };
+        return route($this->getDashboardRouteName());
     }
 
     public function getDashboardRoute(): string
@@ -190,7 +160,7 @@ class User extends Authenticatable
     }
 
     /**
-     * Get dashboard route name (without full URL).
+     * Canonical method. Route name (without full URL).
      */
     public function getDashboardRouteName(): string
     {
@@ -198,31 +168,19 @@ class User extends Authenticatable
             return 'account.inactive';
         }
 
-        return match ($this->user_type) {
-            'admin' => 'admin.dashboard',
-            'customer' => 'customer.dashboard',
-            'delivery' => 'delivery.dashboard',
-            'pickup' => 'pickup.dashboard',
-            'vendor' => 'vendor.dashboard',
-            default => 'dashboard',
-        };
+        return $this->user_type->dashboardRouteName();
     }
 
     /**
-     * Get the appropriate error message based on user status.
+     * Human-readable reason for denial. Delegates to AccessChecker, then
+     * appends the weekend reason if the account is otherwise fine but
+     * weekend-restricted. Preserves the original message ordering.
      */
     public function getAccessErrorMessage(): string
     {
-        if (!$this->is_active) {
-            return 'Your account is deactivated. Please contact the administrator.';
-        }
-
-        if ($this->isVendor() && !$this->approved_at) {
-            return 'Your vendor account is pending approval. Please wait for admin confirmation.';
-        }
-
-        if ($this->isStaff() && !$this->approved_at) {
-            return 'Your account is pending approval. Please wait for admin confirmation.';
+        $reason = app(AccessChecker::class)->denialReason($this);
+        if ($reason !== null) {
+            return $reason;
         }
 
         if ($this->isWeekendDisabled()) {
@@ -235,6 +193,9 @@ class User extends Authenticatable
     // ============================================
     // STATE TRANSITIONS
     // ============================================
+    // Signatures unchanged. Cache clearing is now handled by UserObserver on
+    // save; the explicit clearAccessCache() calls below are kept as a safety
+    // net (no-ops in practice once the observer is wired).
 
     public function activate(): void
     {
@@ -262,18 +223,11 @@ class User extends Authenticatable
     // PRODUCTS
     // ============================================
 
-    /**
-     * Products where this user is the source (vendor or admin owner).
-     */
     public function products(): HasMany
     {
         return $this->hasMany(Product::class, 'source_id');
     }
 
-    /**
-     * The effective product cap for this user.
-     * Priority: user-level limit → site-wide default from settings → 100.
-     */
     public function productLimit(): int
     {
         if ($this->product_limit !== null) {
@@ -283,21 +237,13 @@ class User extends Authenticatable
         return (int) Setting::get('vendor_product_cap', 100);
     }
 
-    /**
-     * How many products has this user created?
-     * Soft-deleted products do not count.
-     */
     public function productCount(): int
     {
         return $this->products()->count();
     }
 
-    /**
-     * Can this user create another product?
-     */
     public function canCreateProduct(): bool
     {
-        // Only vendors are capped. Admins are unlimited.
         if (!$this->isVendor()) {
             return true;
         }
@@ -309,20 +255,11 @@ class User extends Authenticatable
     // CART
     // ============================================
 
-    /**
-     * The user's cart rows. Per the cart design there are no orders,
-     * so a cart is simply "the set of products this user has staged".
-     * One row per (user, product); quantity is incremented on re-add.
-     */
     public function cartItems(): HasMany
     {
         return $this->hasMany(CartItem::class);
     }
 
-    /**
-     * Total number of physical items in the cart (sum of quantities).
-     * Used by the header badge. Returns 0 for guests — they have no cart.
-     */
     public function cartCount(): int
     {
         return (int) $this->cartItems()->sum('quantity');
@@ -332,30 +269,16 @@ class User extends Authenticatable
     // WISHLIST
     // ============================================
 
-    /**
-     * The user's wishlist rows. A wishlist is a set, not a multiset —
-     * no quantity column. One row per (user, product); re-adding is
-     * idempotent (see WishlistController::store).
-     */
     public function wishlistItems(): HasMany
     {
         return $this->hasMany(WishlistItem::class);
     }
 
-    /**
-     * Number of products saved to the wishlist. Used by the header
-     * badge. Returns 0 for guests — they have no wishlist.
-     */
     public function wishlistCount(): int
     {
         return (int) $this->wishlistItems()->count();
     }
 
-    /**
-     * Whether this specific product is already on the user's wishlist.
-     * Used by the heart button on product cards and the product page
-     * to render the filled vs. outline state without an extra query.
-     */
     public function isWishlisted(int $productId): bool
     {
         return $this->wishlistItems()

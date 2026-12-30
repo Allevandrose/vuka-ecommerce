@@ -170,7 +170,7 @@
                     </div>
                     <div x-show="sidebarOpen" x-transition.opacity.duration.200ms class="overflow-hidden">
                         <p class="truncate text-sm font-medium text-white">{{ Auth::user()->name }}</p>
-                        <p class="truncate text-xs text-[#1fd3a3]">{{ ucfirst(Auth::user()->user_type) }}</p>
+                        <p class="truncate text-xs text-[#1fd3a3]">{{ ucfirst(Auth::user()->user_type->value) }}</p>
                     </div>
                 </div>
 
@@ -437,7 +437,7 @@
                                             @if ($staff->isAdmin()) bg-red-500/15 text-red-300
                                             @elseif($staff->isDelivery()) bg-orange-500/15 text-orange-300
                                             @else bg-purple-500/15 text-purple-300 @endif">
-                                            {{ ucfirst($staff->user_type) }}
+                                            {{ ucfirst($staff->user_type->value) }}
                                         </span>
                                         <span class="rounded-full px-2.5 py-1 text-xs font-medium
                                             @if ($staff->is_active && $staff->approved_at) bg-[#068562]/20 text-[#1fd3a3]

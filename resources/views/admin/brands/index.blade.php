@@ -148,7 +148,7 @@
                     </div>
                     <div :class="sidebarOpen ? 'lg:block' : 'lg:hidden'" class="overflow-hidden block">
                         <p class="truncate text-sm font-medium text-white">{{ Auth::user()->name }}</p>
-                        <p class="truncate text-xs text-[#EAEF9D]">{{ ucfirst(Auth::user()->user_type) }}</p>
+                        <p class="truncate text-xs text-[#EAEF9D]">{{ ucfirst(Auth::user()->user_type->value) }}</p>
                     </div>
                 </div>
             </div>

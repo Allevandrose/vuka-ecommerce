@@ -31,7 +31,7 @@
                 <p style="margin: 0; color: #1E3C2C;">
                     <strong>Name:</strong> {{ $newUser->name }}<br>
                     <strong>Email:</strong> {{ $newUser->email }}<br>
-                    <strong>Role:</strong> {{ ucfirst($newUser->user_type) }}<br>
+                    <strong>Role:</strong> {{ ucfirst($newUser->user_type->value) }}<br>
                     <strong>Registered:</strong> {{ $newUser->created_at->format('M d, Y H:i A') }}
                 </p>
             </div>

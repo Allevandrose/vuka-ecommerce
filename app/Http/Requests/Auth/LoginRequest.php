@@ -13,17 +13,12 @@ use Illuminate\Validation\ValidationException;
 
 class LoginRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         return true;
     }
 
     /**
-     * Get the validation rules that apply to the request.
-     *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
@@ -51,7 +46,6 @@ class LoginRequest extends FormRequest
             ]);
         }
 
-        // Check user status after authentication
         /** @var User $user */
         $user = Auth::user();
 
@@ -59,9 +53,8 @@ class LoginRequest extends FormRequest
             Auth::logout();
             RateLimiter::hit($this->throttleKey());
 
-            $errorMessage = $this->getAccessErrorMessage($user);
             throw ValidationException::withMessages([
-                'email' => $errorMessage,
+                'email' => $user->getAccessErrorMessage(),
             ]);
         }
 
@@ -91,31 +84,8 @@ class LoginRequest extends FormRequest
         ]);
     }
 
-    /**
-     * Get the rate limiting throttle key for the request.
-     */
     public function throttleKey(): string
     {
         return Str::transliterate(Str::lower($this->string('email')) . '|' . $this->ip());
-    }
-
-    /**
-     * Get the appropriate error message based on user status.
-     */
-    private function getAccessErrorMessage(User $user): string
-    {
-        if (!$user->is_active) {
-            return 'Your account is deactivated. Please contact the administrator.';
-        }
-
-        if ($user->isStaff() && !$user->approved_at) {
-            return 'Your account is pending approval. Please wait for admin confirmation.';
-        }
-
-        if ($user->isWeekendDisabled()) {
-            return 'Staff access is restricted on weekends. Please contact the administrator for override.';
-        }
-
-        return 'Access denied. Please contact the administrator.';
     }
 }

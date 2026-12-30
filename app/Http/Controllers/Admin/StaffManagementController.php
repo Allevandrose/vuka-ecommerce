@@ -3,20 +3,22 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
-use App\Mail\StaffRegistrationInvite;
 use App\Mail\StaffAccountActivated;
+use App\Mail\StaffRegistrationInvite;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Log;
 
 class StaffManagementController extends Controller
 {
     public function index()
     {
+        Gate::authorize('manageStaff', User::class);
+
         $staff = User::whereIn('user_type', ['admin', 'delivery', 'pickup'])
             ->orderBy('is_active', 'desc')
             ->orderBy('created_at', 'desc')
@@ -27,18 +29,22 @@ class StaffManagementController extends Controller
 
     public function create()
     {
+        Gate::authorize('manageStaff', User::class);
+
         return view('admin.staff.create');
     }
 
     public function store(Request $request)
     {
+        Gate::authorize('manageStaff', User::class);
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
             'user_type' => ['required', Rule::in(['admin', 'delivery', 'pickup'])],
         ]);
 
-        $token = env('STAFF_REGISTRATION_TOKEN', 'vuka-staff-2024');
+        $token = config('services.staff_registration_token', env('STAFF_REGISTRATION_TOKEN', 'vuka-staff-2024'));
 
         try {
             Mail::to($validated['email'])->send(new StaffRegistrationInvite($token, $validated['user_type']));
@@ -55,12 +61,13 @@ class StaffManagementController extends Controller
 
     public function activate(User $user)
     {
+        Gate::authorize('approveStaff', $user);
+
         if (!$user->isStaff()) {
             return redirect()->route('admin.staff.index')
                 ->with('error', 'Only staff accounts can be activated.');
         }
 
-        // Check if already active
         if ($user->is_active && $user->approved_at !== null) {
             return redirect()->route('admin.staff.index')
                 ->with('info', "{$user->name} is already activated.");
@@ -72,7 +79,6 @@ class StaffManagementController extends Controller
             Mail::to($user->email)->send(new StaffAccountActivated($user));
         } catch (\Exception $e) {
             Log::error('Failed to send activation email: ' . $e->getMessage());
-            // Continue even if email fails
         }
 
         return redirect()->route('admin.staff.index')
@@ -81,6 +87,8 @@ class StaffManagementController extends Controller
 
     public function deactivate(User $user)
     {
+        Gate::authorize('setActive', $user);
+
         if ($user->id === Auth::id()) {
             return redirect()->route('admin.staff.index')
                 ->with('error', 'You cannot deactivate your own account.');
@@ -99,6 +107,8 @@ class StaffManagementController extends Controller
 
     public function toggleWeekendOverride(User $user)
     {
+        Gate::authorize('toggleWeekendOverride', $user);
+
         if (!$user->isStaff()) {
             return redirect()->route('admin.staff.index')
                 ->with('error', 'Only staff accounts can have weekend override.');
@@ -113,6 +123,8 @@ class StaffManagementController extends Controller
 
     public function edit(User $user)
     {
+        Gate::authorize('update', $user);
+
         if (!$user->isStaff()) {
             return redirect()->route('admin.staff.index')
                 ->with('error', 'Cannot edit customer accounts.');
@@ -123,6 +135,8 @@ class StaffManagementController extends Controller
 
     public function update(Request $request, User $user)
     {
+        Gate::authorize('update', $user);
+
         if (!$user->isStaff()) {
             return redirect()->route('admin.staff.index')
                 ->with('error', 'Cannot edit customer accounts.');
@@ -141,6 +155,8 @@ class StaffManagementController extends Controller
 
     public function destroy(User $user)
     {
+        Gate::authorize('delete', $user);
+
         if ($user->id === Auth::id()) {
             return redirect()->route('admin.staff.index')
                 ->with('error', 'You cannot delete your own account.');
